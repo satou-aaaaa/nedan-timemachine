@@ -61,6 +61,28 @@
   // part:pickN:begin（shared-workflows の template/parts/data/pickN.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
   function pickN(R, a, n) { return shuffle(R, a).slice(0, n); }
   // part:pickN:end
+  // part:wrongByRank:begin（shared-workflows の template/parts/data/wrongByRank.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
+  function wrongByRank(R, ans, pool, n) { const u = [...new Set(pool)].filter((v) => v !== ans), lo = u.filter((v) => v < ans), hi = u.filter((v) => v > ans); if (lo.length + hi.length < n) return pickN(R, u, n); const a = Math.max(0, n - hi.length), b = Math.min(n, lo.length), r = a + Math.floor(R() * (b - a + 1)); return [...pickN(R, lo, r), ...pickN(R, hi, n - r)]; }
+  // part:wrongByRank:end
+  // part:freshTag:begin（shared-workflows の template/parts/data/freshTag.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
+  function freshTag(tag, from) { const m = /\|(\d{4}-\d\d-\d\d):/.exec(String(tag || "")); return !m || m[1] >= from; }
+  // part:freshTag:end
+  // 数の選び肢は、2027-01-02 以降の日と練習だけ「正解より小さい選び肢の数」をどれも同じ割合にする（正解がいつも大きさの真ん中、をなくす。過去の日の問題は変えない）
+  let FRESH = false;
+  const numOf = (o) => { const ms = String(o).replace(/(\d),(?=\d{3})/g, "$1").match(/-?\d+(?:\.\d+)?万?/g); return ms && ms.length === 1 ? parseFloat(ms[0]) * (ms[0].endsWith("万") ? 1e4 : 1) : NaN; };
+  // 正解だけがいちばん長いと、長さだけで当たる。2027-01-02 以降の日と練習だけ、正解が最長になりそうなときは、同じくらい長い候補へ入れかえる
+  function lenFix(R, ans, ds, ws) {
+    const L = (x) => String(x).length;
+    if (typeof ans !== "string" || ds.length < 2 || ds.some((d) => typeof d !== "string") || L(ans) <= Math.max(...ds.map(L)) || R() >= 0.75) return ds;
+    const longer = ws.filter((w) => typeof w === "string" && L(w) >= L(ans) && !ds.includes(w) && w !== ans);
+    if (!longer.length) return ds;
+    const out = ds.slice(); out[ri(R, 0, out.length - 1)] = longer[ri(R, 0, longer.length - 1)]; return out;
+  }
+  function wrongOf(R, ans, ws, n) {
+    const u = [...new Set(ws)].filter((x) => x !== ans), byNum = new Map(u.map((x) => [numOf(x), x]));
+    if (!FRESH || typeof ans !== "string" || !Number.isFinite(numOf(ans)) || byNum.has(NaN) || byNum.size !== u.length || byNum.size < n || byNum.has(numOf(ans))) return FRESH ? lenFix(R, ans, pickN(R, ws, n), ws) : pickN(R, ws, n);
+    return wrongByRank(R, numOf(ans), [...byNum.keys()], n).map((v) => byNum.get(v));
+  }
   const MEDIA = { nedan: "昔の値札", kakeibo: "古い家計簿", kimari: "物価のきまり" };
 
   // 「約○円」の丸め方：100円未満は1円、1000円未満は10円、それより上は100円の単位
@@ -72,8 +94,15 @@
   // 1段目のまちがいの選び肢：答えの何倍か。やさしいは遠いものから2つ、ふつうは3つ、むずかしいは近いもの（1.3倍・0.75倍）を1つ必ず入れて3つ
   const FAR = [0.5, 2, 3, 0.33, 0.2];
   const NEAR = [1.3, 0.75];
+  const FAR2 = FAR.concat([5]); // 2027-01-02 以降の日と練習だけ使う候補（大きい側を足す）
   function distract(R, ans, lv) {
     const ok = (f) => roundYen(ans * f) !== roundYen(ans);
+    if (FRESH) { // 倍率の大きさの位置を、正解（1倍）のまわりでどれも同じ割合にする（5倍を足す）
+      const far = FAR2.filter(ok);
+      if (lv === 0) return wrongByRank(R, 1, far, 2);
+      if (lv === 2) { const n1 = pickN(R, NEAR.filter(ok), 1); return [...n1, ...wrongByRank(R, 1, far, 2)]; }
+      return wrongByRank(R, 1, far, 3);
+    }
     if (lv === 0) return pickN(R, FAR.filter(ok), 2);
     if (lv === 2) { const n1 = pickN(R, NEAR.filter(ok), 1); return [...n1, ...pickN(R, FAR.filter(ok), 2)]; }
     return pickN(R, FAR.filter(ok), 3);
@@ -94,7 +123,7 @@
     return (R, lv) => {
       const si = ri(R, 0, SIT.length - 1), fs = distract(R, ans, lv);
       const opts = shuffle(R, [1, ...fs]).map((f) => yen0(ans * f));
-      return { type: "act", media: si === 2 ? MEDIA.nedan : MEDIA.kakeibo, q: SIT[si](it.name, yen(it.old[y]), y), info: INFO[lv](y), opts, ans: yen0(ans), rev: false, v: `${si}:${fs.map((f) => (FAR.includes(f) ? "f" + FAR.indexOf(f) : "n" + NEAR.indexOf(f))).join(".")}` };
+      return { type: "act", media: si === 2 ? MEDIA.nedan : MEDIA.kakeibo, q: SIT[si](it.name, yen(it.old[y]), y), info: INFO[lv](y), opts, ans: yen0(ans), rev: false, v: `${si}:${fs.map((f) => (FAR2.includes(f) ? "f" + FAR2.indexOf(f) : "n" + NEAR.indexOf(f))).join(".")}` };
     };
   }
   // 年で難しさを決める：1970年まではやさしい（物価の差が大きい）、1975〜1990年はふつう、1995年からはむずかしい（差が小さく、ほぼ同じもある）
@@ -113,18 +142,19 @@
     };
   };
   // 決まりの問題。ans：答え、ws：まちがいの選び肢の候補（やさしいは2つ、ほかは3つ使う）、sit：問いの言い方
-  function fact(col, sit, ans, ws) {
+  // more：長さや数の並びで答えが分かってしまわないよう足した候補（2027-01-02 以降の日と練習だけ使う。過去の日の問題は変えない）
+  function fact(col, sit, ans, ws, more = []) {
     return (R, lv) => {
-      const si = ri(R, 0, sit.length - 1), ds = pickN(R, ws, lv === 0 ? 2 : 3);
-      return { type: "fact", media: MEDIA[col], q: sit[si], info: "", opts: shuffle(R, [ans, ...ds]), ans, rev: false, v: `${si}:${ds.map((d) => ws.indexOf(d)).join(".")}` };
+      const all = FRESH ? ws.concat(more) : ws, si = ri(R, 0, sit.length - 1), ds = wrongOf(R, ans, all, lv === 0 ? 2 : 3);
+      return { type: "fact", media: MEDIA[col], q: sit[si], info: "", opts: shuffle(R, [ans, ...ds]), ans, rev: false, v: `${si}:${ds.map((d) => all.indexOf(d)).join(".")}` };
     };
   }
-  const F = (id, lv, name, look, key, why, sit, ans, ws) => ({ id, lv, ans, grp: null, col: "kimari", name, look, key, why, gwhy: "", src: ["cpi"], make: fact("kimari", sit, ans, ws) });
+  const F = (id, lv, name, look, key, why, sit, ans, ws, more) => ({ id, lv, ans, grp: null, col: "kimari", name, look, key, why, gwhy: "", src: ["cpi"], make: fact("kimari", sit, ans, ws, more) });
 
   const FACTS = [
     F("hakaru", 0, "物価指数は値段の動きをはかる", "1つの品物でなく、まとめた値段です。", "消費者物価指数は、世帯が買う物やサービスの値段の動きをはかります。",
       "総務省統計局によると、消費者物価指数は、全国の世帯が買う物やサービスの値段をまとめた物価の動きをはかるものです。",
-      ["消費者物価指数がはかるものは？", "物価指数は、何の動きを表す数？", "消費者物価指数で分かることは？"], "世帯が買う物やサービスの値段の動き", ["日本の人口の動き", "会社の数の動き", "1つの店の売り上げ", "給料の平均", "天気の変わり方"]),
+      ["消費者物価指数がはかるものは？", "物価指数は、何の動きを表す数？", "消費者物価指数で分かることは？"], "世帯が買う物やサービスの値段の動き", ["日本の人口の動き", "会社の数の動き", "1つの店の売り上げ", "給料の平均", "天気の変わり方"], ["全国の会社が1年間に払った税金の合計の動き","世帯が1年間に貯金したお金の合計の動き","日本のすべての店の1日の売り上げの合計の動き"]),
     F("kijun", 0, "基準の年の指数は100", "今のゲームは2025年基準です。", "2025年基準の物価指数では、2025年が100です。",
       "総務省統計局の2025年基準の消費者物価指数では、2025年の年平均が100です。ほかの年は、それとくらべた数で表します。",
       ["2025年基準の物価指数で、2025年の値はいくつ？", "物価指数の「基準の年」の値は？", "2025年基準なら、2025年の指数は？"], "100", ["0", "1", "10", "1000", "50"]),
@@ -133,7 +163,7 @@
       ["消費者物価指数は、どのくらいの間かくで作られる？", "物価指数が作られるのは？", "総務省統計局が物価指数を作る間かくは？"], "毎月", ["10年に1回", "毎日", "5年に1回", "選挙のたび", "100年に1回"]),
     F("soumu", 1, "物価指数を作るのは総務省統計局", "国の統計を作る役所です。", "消費者物価指数は、総務省統計局が作っています。",
       "消費者物価指数は、総務省統計局が作っています。データを使うときは、出典を「総務省「消費者物価指数」」と書きます。",
-      ["消費者物価指数を作っているのは？", "物価指数を作る国の役所は？", "このゲームの物価指数の出どころは？"], "総務省統計局", ["消防庁", "国税庁", "警察庁", "文化庁", "特許庁"]),
+      ["消費者物価指数を作っているのは？", "物価指数を作る国の役所は？", "このゲームの物価指数の出どころは？"], "総務省統計局", ["消防庁", "国税庁", "警察庁", "文化庁", "特許庁"], ["財務省国税庁","国土交通省観光庁","経済産業省特許庁","文部科学省文化庁"]),
     F("kouri", 1, "品物の値段は小売物価統計調査から", "お店の値段を調べる調査です。", "物価指数に使う品物の値段は、小売物価統計調査で調べた小売価格です。",
       "総務省統計局によると、物価指数の品目の値段には、小売物価統計調査で調べた小売価格を使います。",
       ["物価指数の品物の値段は、どの調査から？", "物価指数に使う小売価格を調べる調査は？", "お店の値段を調べ、物価指数に使う調査は？"], "小売物価統計調査", ["国勢調査", "学校保健統計調査", "人口動態調査", "住宅・土地統計調査", "農林業センサス"]),
@@ -142,7 +172,7 @@
       ["物価指数で、品物ごとの重みを決めるもとは？", "ウエイト（重み）のもとになる調査は？", "家でよく買う物ほど重くするための調査は？"], "家計調査", ["国勢調査", "経済センサス", "交通量調査", "体力テスト", "人口動態調査"]),
     F("nenkin", 2, "物価指数は年金の改定などに使われる", "くらしのお金の決まりに関係します。", "物価指数の結果は、経済の施策や年金の改定などに使われます。",
       "総務省統計局によると、消費者物価指数の結果は、いろいろな経済の施策や年金の改定などに使われています。",
-      ["物価指数の結果が使われるのは？", "総務省統計局が挙げる、物価指数の使い道は？", "物価指数は何の改定に使われる？"], "年金の改定など", ["天気予報", "テストの点数", "地震の大きさ", "郵便番号", "電車の時刻表"]),
+      ["物価指数の結果が使われるのは？", "総務省統計局が挙げる、物価指数の使い道は？", "物価指数は何の改定に使われる？"], "年金の改定など", ["天気予報", "テストの点数", "地震の大きさ", "郵便番号", "電車の時刻表"], ["学校の給食のメニューの決め方","スポーツの試合の勝ち負けの決め方","電車のダイヤの決め方"]),
     F("tokyo", 2, "東京都区部の物価指数は全国より先に出る", "中旬の速報があります。", "東京都区部の物価指数は、その月の中旬の速報として、全国より先に出ます。",
       "総務省統計局のページでは、2026年10月分の東京都区部（中旬速報値）が10月30日、全国が11月20日に出ています。",
       ["東京都区部の物価指数と全国の物価指数。先に出るのは？", "物価指数で、中旬の速報があるのは？", "全国より早く出る物価指数は？"], "東京都区部", ["全国", "大阪市", "那覇市", "どれも同じ日", "札幌市"]),
@@ -166,6 +196,7 @@
   function make(tag) {
     const [kind] = String(tag).split("|"), k = Object.prototype.hasOwnProperty.call(BY, kind) ? BY[kind] : null;
     if (!k) return null;
+    FRESH = freshTag(tag, "2027-01-02");
     const p = k.make(rng(seedOf(tag)), k.lv);
     return { tag, kind, lv: k.lv, name: k.name, look: k.look, key: k.key, why: k.why, grp: k.grp, gwhy: k.gwhy, ask2: k.ask2 || "", src: k.src.map((s) => SRC[s]), ...p };
   }
